@@ -107,7 +107,7 @@
       <Setter Property="BorderThickness" Value="1.5"/>
       <Setter Property="Padding" Value="9,4"/>
       <Setter Property="FontSize" Value="13"/>
-      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="FontWeight" Value="Normal"/>
       <Setter Property="MinHeight" Value="30"/>
     </Style>
     <Style Selector="Button.langBtn:pointerover /template/ ContentPresenter, Button.themeBtn:pointerover /template/ ContentPresenter">

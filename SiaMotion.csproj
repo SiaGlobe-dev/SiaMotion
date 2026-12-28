@@ -14,9 +14,9 @@
     <Product>SiaMotion</Product>
     <FileDescription>Запись клиентской области окна в анимированный WebP</FileDescription>
     <Description>Трей-утилита: выбор окна, захват клиентской области, запись анимированного WebP, пресеты и оптимизация, таймер автосохранения и горячая клавиша.</Description>
-    <Version>0.1.24</Version>
-    <FileVersion>0.1.24</FileVersion>
-    <AssemblyVersion>0.1.24</AssemblyVersion>
+    <Version>0.1.26</Version>
+    <FileVersion>0.1.26</FileVersion>
+    <AssemblyVersion>0.1.26</AssemblyVersion>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -48,18 +48,16 @@
 
   <ItemGroup>
     <ProjectReference Include="WebpLib\SiaMotion.Webp.csproj" />
+    <ProjectReference Include="..\..\SiaKitsLab\Kits\SiaGlobe.UI.Kit\SiaGlobe.UI.Kit.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Стандарт №2: темы и три языка живут во внешних JSON рядом с EXE и копируются при сборке. -->
-    <Content Include="themes\*.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-    </Content>
+    <!-- Темы, иконки и стили встроены в SiaGlobe.UI.Kit; рядом с EXE лежат только языковые файлы. -->
     <Content Include="lang\*.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+    <EmbeddedResource Include="ui.manifest.json" />
   </ItemGroup>
 
   <ItemGroup>

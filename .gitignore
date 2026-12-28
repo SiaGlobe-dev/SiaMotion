@@ -29,6 +29,11 @@ GIF/
 *.tmp
 _private/
 
+# Локальное состояние ядра и словари/темы, которые создаёт рядом SiaUpdater.
+ui.json
+lang_SiaUpdater/
+themes_SiaUpdater/
+
 # Debug screenshots and temporary captures
 screenshots/
 shots/

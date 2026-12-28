@@ -22,7 +22,10 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using SiaMotion.Controls;
+using SiaGlobe.UI.Kit;
+using SiaGlobe.UI.Kit.Controls;
+using SiaGlobe.UI.Kit.Theming;
+using SiaGlobe.UI.Kit.Windows;
 using SiaMotion.Models;
 using SiaMotion.Services;
 using SiaMotion.Webp;
@@ -30,24 +33,16 @@ using SiaMotion.Webp;
 namespace SiaMotion;
 
 /// <summary>
-/// Главное окно SiaMotion по Стандарту №2: своя тематическая шапка, три языка, четыре темы,
-/// акцентная внешняя рамка, канонический подвал, именованный канал \\.\pipe\sia.motion.
-/// Здесь же живут рабочие настройки записи: окно, пресет, параметры кадра и кнопка записи.
+/// Главное окно SiaMotion на SiaGlobe.UI.Kit: оболочка, языки, список тем, глазик приватности
+/// и подвал создаются ядром из ui.manifest.json. Здесь только прикладное тело и запись,
+/// а также именованный канал \\.\pipe\sia.motion.
 /// </summary>
-public partial class MainWindow : Window, INotifyPropertyChanged
+public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
 {
-    private static readonly (string Button, string Id)[] ThemeButtons =
-    {
-        ("ThemeLumaButton", "luma-1"),
-        ("ThemeVectraButton", "vectra-9"),
-        ("ThemeKiberButton", "kiber-7"),
-        ("ThemeQubitButton", "qubit-11"),
-    };
-
-    private const string MaxIconGeometry = "M5 5h14v14H5z";
-    private const string RestoreIconGeometry = "M9 9h10v10H9z M5 15V5h10";
     private const string DefaultHotkey = "Ctrl+Alt+M";
 
+    private readonly SiaUiRuntime _runtime;
+    private readonly SiaPrivacyToggle _privacyToggle;
     private readonly AppSettingsStore _store = new();
     private readonly AppSettings _settings;
     private readonly WindowEnumerator _windows = new();
@@ -59,7 +54,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private readonly DispatcherTimer _pipePulseTimer;
     private readonly DateTime _startedAt = DateTime.Now;
 
-    private SettingsWindow? _settingsWindow;
     private WindowTarget? _selectedWindow;
     private PresetItem _selectedPreset = null!;
     private int _fps;
@@ -86,6 +80,21 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private int _mp4Percent;
     private bool _isConvertingMp4;
 
+    /// <summary>Каноническая положительная опция ядра: false (по умолчанию) — скрыто, true — показать.</summary>
+    private bool ShowSensitiveOption
+    {
+        get
+        {
+            JsonNode? node = _runtime.GetOptionValue(SiaGlobe.UI.Kit.Contracts.SiaBuiltInCommands.ShowSensitiveOptionId);
+            return node is JsonValue value && value.TryGetValue<bool>(out bool shown) && shown;
+        }
+    }
+
+    /// <summary>Фактическое состояние окна: обычная приватность или принудительное скрытие для витринного кадра.</summary>
+    private bool HideSensitive => _privateShowcase || !ShowSensitiveOption;
+    public bool ShowSensitive => ShowSensitiveOption;
+    public bool PrivacyHidden => HideSensitive;
+
     private int _pipeCommandCount;
     private int _pipeConnections;
     private bool _pipeActive;
@@ -101,8 +110,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     public ObservableCollection<PresetItem> Presets { get; } = new();
 
-    public MainWindow()
+    public MainWindow(SiaUiRuntime runtime) : base(runtime ?? throw new ArgumentNullException(nameof(runtime)))
     {
+        _runtime = runtime;
         AvaloniaXamlLoader.Load(this);
 
         _settings = _store.Load();
@@ -125,12 +135,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         // успевают прочитать нули и пустой SelectedItem до заполнения полей.
         DataContext = this;
 
-        WindowChrome.ApplyWorkAreaFit(this, 1320, 880, 1080, 680);
-
-        if (this.FindControl<TextBlock>("VersionText") is { } versionText)
-        {
-            versionText.Text = $"v{AppConfig.Version} · {AppConfig.Build}";
-        }
+        // Глазик приватности по умолчанию — справа в верхней панели, как в SiaTaskRun.
+        _privacyToggle = new SiaPrivacyToggle(runtime);
+        SetHeaderRight(_privacyToggle);
 
         _recorder = new RecordingService(new ClientAreaCapture(), _windows);
         _recorder.StateChanged += OnRecorderStateChanged;
@@ -146,21 +153,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _pipeActive = false;
             UpdatePipeStatus();
         };
-        _pipe = new PipeServer(RuntimeSettings.ReadPipeName());
+        _pipe = new PipeServer(_runtime.Host.PipeName);
         _pipe.Activity += OnPipeActivity;
         _pipe.ConnectionsChanged += OnPipeConnectionsChanged;
         _pipe.Start(HandlePipeAsync);
 
-        _api = new ApiServer(this, RuntimeSettings.Current.Port);
+        _api = new ApiServer(this, AppConfig.Port);
         _api.Start();
 
-        RuntimeSettings.Changed += OnRuntimeSettingsChanged;
-        ThemeManager.Changed += OnThemeChanged;
+        _runtime.Changed += OnRuntimeStateChanged;
         Localizer.Instance.PropertyChanged += OnLocalizerChanged;
 
         RefreshWindows();
-        UpdateActive();
-        ApplyAppearance();
         ApplyHotkey(quiet: true);
         UpdateSelectionUi();
         UpdateRecordUi();
@@ -318,7 +322,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     public string OutputFolder
     {
-        get => _privateShowcase ? "WEBP · путь скрыт для витрины" : _outputFolder;
+        get => HideSensitive ? "WEBP · " + Loc["privacy.file_hidden"] : _outputFolder;
         set
         {
             var next = string.IsNullOrWhiteSpace(value) ? "WEBP" : value.Trim();
@@ -351,7 +355,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>Необязательный MP3 для озвучки: используется автоконвертацией и ручной кнопкой.</summary>
     public string AudioPath
     {
-        get => _privateShowcase ? "" : _audioPath;
+        get => HideSensitive ? "" : _audioPath;
         set
         {
             var next = (value ?? string.Empty).Trim();
@@ -376,63 +380,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     // ------------------------------------------------------------------ оболочка: язык, тема, масштаб
 
-    private void UpdateActive()
+    private void OnRuntimeStateChanged() => Dispatcher.UIThread.Post(() =>
     {
-        string lang = Localizer.Instance.Language;
-        SetActiveClass("LangRuButton", lang == "ru");
-        SetActiveClass("LangEnButton", lang == "en");
-        SetActiveClass("LangZhButton", lang == "zh");
-        UpdateThemeButtons();
-    }
-
-    private void SetActiveClass(string buttonName, bool active)
-    {
-        if (this.FindControl<Button>(buttonName) is { } button) button.Classes.Set("active", active);
-    }
-
-    private void UpdateThemeButtons()
-    {
-        string theme = ThemeManager.Current.Id;
-        foreach (var (buttonName, id) in ThemeButtons)
-        {
-            if (this.FindControl<Button>(buttonName) is not { } button) continue;
-            var spec = ThemeManager.Find(id);
-            button.Content = spec?.DisplayName ?? "";
-            button.IsVisible = spec is not null;
-            button.Classes.Set("active", theme.Equals(id, StringComparison.OrdinalIgnoreCase));
-        }
-    }
-
-    private void OnLangClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string code }) SelectLanguage(code);
-    }
-
-    /// <summary>Общий вход смены языка для шапки и формы настроек.</summary>
-    public void SelectLanguage(string code)
-    {
-        if (!Localizer.Instance.HasLanguage(code)) return;
-        Localizer.Instance.SetLanguage(code);
+        // Ядро уже применило тему, шрифт, масштаб и шапку; обновляем прикладные пути и подписи.
+        OnPropertyChanged(nameof(AudioPath));
+        OnPropertyChanged(nameof(OutputFolder));
+        OnPropertyChanged(nameof(OutputFolderFull));
         RefreshLocalized();
-    }
-
-    private void OnThemeClick(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string id }) SelectTheme(id);
-    }
-
-    /// <summary>Общий вход смены темы для шапки и формы настроек.</summary>
-    public void SelectTheme(string id)
-    {
-        var spec = ThemeManager.Find(id);
-        if (spec is null) return;
-        ThemeManager.Apply(spec.Id);
-        UpdateThemeButtons();
-    }
-
-    private void OnRuntimeSettingsChanged() => Dispatcher.UIThread.Post(ApplyAppearance);
-
-    private void OnThemeChanged() => Dispatcher.UIThread.Post(UpdateThemeButtons);
+    });
 
     private void OnLocalizerChanged(object? sender, PropertyChangedEventArgs e) =>
         Dispatcher.UIThread.Post(RefreshLocalized);
@@ -440,7 +395,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>Перерисовать все динамические подписи после смены языка или темы.</summary>
     private void RefreshLocalized()
     {
-        UpdateActive();
         foreach (var preset in Presets) preset.Refresh();
         UpdateSelectionUi();
         UpdateRecordUi();
@@ -457,10 +411,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>Размер шрифта задаёт базовый коэффициент, масштаб интерфейса — множитель.</summary>
     public void ApplyAppearance()
     {
-        var host = this.FindControl<LayoutTransformControl>("UiScaleHost");
-        if (host is null) return;
-        double scale = RuntimeSettings.Current.UiScale;
-        host.LayoutTransform = Math.Abs(scale - 1.0) < 0.001 ? null : new ScaleTransform(scale, scale);
+        // Масштаб и роли шрифта применяет SiaGlobe.UI.Kit (ZoomScale / BaseFontSize).
     }
 
     // ------------------------------------------------------------------ выбор окна, пресет, результат
@@ -570,9 +521,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         if (this.FindControl<TextBlock>("NextFileText") is { } next && !_isRecording)
         {
-            if (_privateShowcase)
+            if (HideSensitive)
             {
-                next.Text = "новый файл .webp · путь скрыт для витрины";
+                next.Text = Loc["privacy.file_hidden"];
             }
             else
             {
@@ -588,8 +539,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         if (this.FindControl<TextBlock>("LastSavedText") is { } last)
         {
-            last.Text = _privateShowcase
-                ? (string.IsNullOrWhiteSpace(_lastSavedPath) ? Loc["main.no_saved"] : "сохранено · путь скрыт для витрины")
+            last.Text = HideSensitive
+                ? (string.IsNullOrWhiteSpace(_lastSavedPath) ? Loc["main.no_saved"] : Loc["privacy.saved_hidden"])
                 : (string.IsNullOrWhiteSpace(_lastSavedPath)
                     ? Loc["main.no_saved"]
                     : Loc.Format("main.last_saved_fmt", _lastSavedPath));
@@ -648,7 +599,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             button.IsEnabled = !_isProcessing;
             button.Content = _isProcessing ? Loc["main.busy"] : (_isRecording ? Loc["main.stop"] : Loc["main.start"]);
         }
-        if (this.FindControl<TextBlock>("StatusText") is { } status)
+        if (this.FindControl<TextBlock>("RecordStatusText") is { } status)
         {
             status.Text = _isProcessing
                 ? (_isConvertingMp4 ? Loc.Format("main.mp4_converting_fmt", _mp4Percent) : Loc["main.processing_state"])
@@ -680,13 +631,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             mp4Status.Text = _isConvertingMp4
                 ? Loc.Format("main.mp4_converting_fmt", _mp4Percent)
                 : (!string.IsNullOrWhiteSpace(_mp4Path)
-                    ? Loc.Format("main.mp4_ready_fmt", _mp4Path)
+                    ? Loc.Format("main.mp4_ready_fmt", HideSensitive ? Loc["privacy.file_hidden"] : _mp4Path)
                     : Loc["main.mp4_idle"]);
         }
         UpdateFileUi();
         if (_isRecording && this.FindControl<TextBlock>("NextFileText") is { } next && _recorder.Snapshot.OutputPath.Length > 0)
         {
-            next.Text = _privateShowcase ? "идёт запись · путь скрыт для витрины" : _recorder.Snapshot.OutputPath;
+            next.Text = HideSensitive ? Loc["privacy.recording_hidden"] : _recorder.Snapshot.OutputPath;
         }
     }
 
@@ -694,6 +645,23 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         if (_recorder.IsRecording) StopRecording();
         else StartRecording(null);
+    }
+
+    /// <summary>Штатный вход обновления из шапки SiaShellWindow (команда updates.check манифеста).</summary>
+    public string? CheckUpdatesFromHeader()
+    {
+        var updater = System.IO.Path.Combine(AppContext.BaseDirectory, "SiaUpdater.exe");
+        if (!File.Exists(updater)) return Loc["settings.update_started"];
+        try
+        {
+            Process.Start(new ProcessStartInfo(updater) { UseShellExecute = true });
+            return null;
+        }
+        catch (Exception exception)
+        {
+            Log.Error("запуск SiaUpdater", exception);
+            return Loc["settings.update_started"];
+        }
     }
 
     /// <summary>
@@ -776,7 +744,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             ApplySnapshot(_recorder.Snapshot);
             if (this.FindControl<TextBlock>("NextFileText") is { } next)
             {
-                next.Text = _privateShowcase ? "идёт запись · путь скрыт для витрины" : output;
+                next.Text = HideSensitive ? Loc["privacy.recording_hidden"] : output;
             }
         }
         catch (Exception exception)
@@ -966,9 +934,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
-        UpdateMaxIcon();
-        if (RuntimeSettings.Current.OpenMaximized) WindowState = WindowState.Maximized;
-        if (RuntimeSettings.Current.StartInTray && !_startedHidden)
+        if (_runtime.State.OpenMaximized) WindowState = WindowState.Maximized;
+        if (_runtime.State.StartInTray && !_startedHidden)
         {
             _startedHidden = true;
             Hide();
@@ -977,8 +944,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     protected override void OnClosed(EventArgs e)
     {
-        RuntimeSettings.Changed -= OnRuntimeSettingsChanged;
-        ThemeManager.Changed -= OnThemeChanged;
+        _runtime.Changed -= OnRuntimeStateChanged;
         Localizer.Instance.PropertyChanged -= OnLocalizerChanged;
         _recorder.StateChanged -= OnRecorderStateChanged;
         _hotkey.Pressed -= OnHotkeyPressed;
@@ -990,22 +956,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _tray.Dispose();
         _hotkey.Dispose();
         _recorder.Dispose();
-        _settingsWindow?.Close();
+        _privacyToggle.Dispose();
+        CurrentSettingsWindow?.Close();
         base.OnClosed(e);
-    }
-
-    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
-    {
-        base.OnPropertyChanged(change);
-        if (change.Property == WindowStateProperty) UpdateMaxIcon();
-    }
-
-    private void UpdateMaxIcon()
-    {
-        if (this.FindControl<Avalonia.Controls.Shapes.Path>("MaxIcon") is { } maxIcon)
-        {
-            maxIcon.Data = StreamGeometry.Parse(WindowState == WindowState.Maximized ? RestoreIconGeometry : MaxIconGeometry);
-        }
     }
 
     private void OnUpdateClick(object? sender, RoutedEventArgs e)
@@ -1023,31 +976,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 Log.Error("запуск SiaUpdater", exception);
             }
         }
-        if (this.FindControl<TextBlock>("StatusText") is { } status) status.Text = Loc["settings.update_started"];
+        if (this.FindControl<TextBlock>("RecordStatusText") is { } status) status.Text = Loc["settings.update_started"];
     }
 
     private void OnSettingsClick(object? sender, RoutedEventArgs e) => ShowSettings();
 
-    /// <summary>Настройки — обычная немодальная форма: только Show(), без ShowDialog().</summary>
-    public void ShowSettings()
-    {
-        if (_settingsWindow is { IsVisible: true })
-        {
-            _settingsWindow.Activate();
-            return;
-        }
-
-        var window = new SettingsWindow(this);
-        _settingsWindow = window;
-        window.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_settingsWindow, window)) _settingsWindow = null;
-        };
-        window.Show();
-        window.Activate();
-    }
-
-    public bool IsSettingsOpen => _settingsWindow is { IsVisible: true };
+    public bool IsSettingsOpen => CurrentSettingsWindow is { IsVisible: true };
 
     /// <summary>Показать главное окно (из трея, API или канала).</summary>
     public void ShowMainWindow()
@@ -1070,6 +1004,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     // ------------------------------------------------------------------ HTTP API: снимок состояния и действия
 
     public IReadOnlyList<WindowTarget> ApiWindows() => Windows.ToList();
+    public int CommandCount => _pipeCommandCount;
 
     public object ApiState()
     {
@@ -1084,18 +1019,20 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             processing = _recorder.IsProcessing,
             frames = snapshot.Frames,
             elapsedSeconds = (int)snapshot.Elapsed.TotalSeconds,
-            lastFile = _lastSavedPath,
+            lastFile = HideSensitive ? string.Empty : _lastSavedPath,
             error = _error,
             fps = _fps,
             width = _targetWidth,
             height = _targetHeight,
             autoSaveSeconds = _autoSave,
             preset = _selectedPreset.Id,
-            theme = ThemeManager.Current.Id,
+            theme = _runtime.State.ThemeId,
+            showSensitive = ShowSensitiveOption,
+            privacyHidden = HideSensitive,
             language = Localizer.Instance.Language,
             autoConvertMp4 = _autoConvertMp4,
-            audioPath = _audioPath,
-            mp4Path = _mp4Path,
+            audioPath = HideSensitive ? string.Empty : _audioPath,
+            mp4Path = HideSensitive ? string.Empty : _mp4Path,
             mp4Percent = _mp4Percent,
             convertingMp4 = _isConvertingMp4,
         };
@@ -1207,11 +1144,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             case "theme":
             {
                 string theme = Arg(request, "theme", "id", "value");
-                if (!ThemeManager.Has(theme))
+                var spec = SiaThemeRuntime.Find(theme);
+                if (spec is null || !_runtime.Descriptor.Themes.Ordered.Contains(spec.Id, StringComparer.Ordinal))
                 {
                     return ErrorState(Loc.Format("msg.unknown_theme_fmt", theme));
                 }
-                SelectTheme(ThemeManager.Resolve(theme).Id);
+                SelectTheme(spec.Id);
                 return BuildPipeState();
             }
 
@@ -1237,7 +1175,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
             case "settings_close":
             {
-                _settingsWindow?.Close();
+                CurrentSettingsWindow?.Close();
                 return new JsonObject { ["ok"] = true, ["settings_open"] = IsSettingsOpen };
             }
 
@@ -1253,6 +1191,19 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             {
                 var enabled = OptionalBool(request, "enabled", "privacy", "value") ?? true;
                 SetShowcasePrivacy(enabled);
+                return BuildPipeState();
+            }
+
+            case "show_sensitive":
+            case "set_show_sensitive":
+            {
+                string rawShow = Arg(request, "show_sensitive", "shown", "enabled", "value").Trim().ToLowerInvariant();
+                bool showNow;
+                if (rawShow.Length == 0) showNow = !ShowSensitiveOption;
+                else if (rawShow is "1" or "true" or "on" or "yes" or "shown" or "show") showNow = true;
+                else if (rawShow is "0" or "false" or "off" or "no" or "hidden" or "hide" or "mask") showNow = false;
+                else return ErrorState("show_sensitive: expected true/false");
+                _runtime.SetOptionValue(SiaGlobe.UI.Kit.Contracts.SiaBuiltInCommands.ShowSensitiveOptionId, JsonValue.Create(showNow));
                 return BuildPipeState();
             }
 
@@ -1295,25 +1246,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             case "runtime":
             case "set_runtime":
             {
-                RuntimeSettings.Update(state =>
-                {
-                    if (request["font_size"] is JsonValue fontValue && fontValue.TryGetValue<int>(out int font))
-                    {
-                        state.FontSize = Math.Clamp(font, 14, 32);
-                    }
-                    if (request["zoom"] is JsonValue zoomValue && zoomValue.TryGetValue<double>(out double zoom))
-                    {
-                        state.Zoom = Math.Clamp(Math.Round(zoom / 0.05) * 0.05, 0.8, 1.4);
-                    }
-                    if (request["start_in_tray"] is JsonValue trayValue && trayValue.TryGetValue<bool>(out bool startInTray))
-                    {
-                        state.StartInTray = startInTray;
-                    }
-                    if (request["open_maximized"] is JsonValue maxValue && maxValue.TryGetValue<bool>(out bool openMaximized))
-                    {
-                        state.OpenMaximized = openMaximized;
-                    }
-                });
+                if (request["font_size"] is JsonValue fontValue && fontValue.TryGetValue<int>(out int font))
+                    _runtime.SetBaseFontSize(font);
+                if (request["zoom"] is JsonValue zoomValue && zoomValue.TryGetValue<double>(out double zoom))
+                    _runtime.SetZoom(Math.Round(zoom / 0.05) * 0.05);
+                if (request["start_in_tray"] is JsonValue trayValue && trayValue.TryGetValue<bool>(out bool startInTray))
+                    _runtime.SetStartInTray(startInTray);
+                if (request["open_maximized"] is JsonValue maxValue && maxValue.TryGetValue<bool>(out bool openMaximized))
+                    _runtime.SetOpenMaximized(openMaximized);
                 return BuildPipeState();
             }
 
@@ -1354,10 +1294,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private JsonObject BuildPipeState()
     {
-        string theme = ThemeManager.Current.Id;
+        var themeSpec = SiaThemeRuntime.Current;
+        var settings = _runtime.State;
+        string theme = settings.ThemeId;
         string language = Localizer.Instance.Language;
         var themeIds = new JsonArray();
-        foreach (var item in ThemeManager.Themes) themeIds.Add(item.Id);
+        foreach (string item in _runtime.Descriptor.Themes.Ordered) themeIds.Add(item);
         var languageIds = new JsonArray();
         foreach (string code in Localizer.Instance.Languages) languageIds.Add(code);
         var snapshot = _recorder.Snapshot;
@@ -1370,19 +1312,30 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             ["pid"] = Environment.ProcessId,
             ["uptime_s"] = Math.Round((DateTime.Now - _startedAt).TotalSeconds, 1),
             ["theme"] = theme,
-            ["theme_name"] = ThemeManager.Current.DisplayName,
+            ["theme_name"] = themeSpec.DisplayName,
             ["themes"] = themeIds,
+            ["theme_picker"] = ThemePickerMode,
+            ["theme_list_present"] = ThemeListControl is not null,
             ["language"] = language,
             ["language_name"] = Loc["lang." + language + "_tip"],
             ["languages"] = languageIds,
-            ["font_size"] = RuntimeSettings.Current.FontSize,
-            ["zoom"] = RuntimeSettings.Current.Zoom,
-            ["ui_scale"] = Math.Round(RuntimeSettings.Current.UiScale, 2),
-            ["start_in_tray"] = RuntimeSettings.Current.StartInTray,
-            ["open_maximized"] = RuntimeSettings.Current.OpenMaximized,
+            ["font_size"] = settings.FontSize,
+            ["zoom"] = settings.Zoom,
+            ["ui_scale"] = Math.Round(settings.Zoom * (settings.FontSize / 20.0), 2),
+            ["start_in_tray"] = settings.StartInTray,
+            ["open_maximized"] = settings.OpenMaximized,
             ["settings_open"] = IsSettingsOpen,
             ["recording"] = _recorder.IsRecording,
-            ["privacy"] = _privateShowcase,
+            ["show_sensitive"] = ShowSensitiveOption,
+            ["show_sensitive_default"] = false,
+            ["privacy_option_id"] = SiaGlobe.UI.Kit.Contracts.SiaBuiltInCommands.ShowSensitiveOptionId,
+            ["privacy_hidden"] = HideSensitive,
+            ["privacy_icon"] = HideSensitive ? "ICON-004-1" : "ICON-004-2",
+            ["privacy_tooltip"] = Loc[HideSensitive ? "header.privacy_show_tip" : "header.privacy_hide_tip"],
+            ["privacy_audio_hidden"] = AudioPath.Length == 0,
+            ["privacy_output_folder"] = OutputFolder,
+            ["showcase_privacy"] = _privateShowcase,
+            ["privacy"] = HideSensitive,
             ["processing"] = _recorder.IsProcessing,
             ["frames"] = snapshot.Frames,
             ["elapsed_seconds"] = (int)snapshot.Elapsed.TotalSeconds,
@@ -1400,7 +1353,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             ["auto_save_seconds"] = _autoSave,
             ["last_file"] = _lastSavedPath,
             ["error"] = _error,
-            ["status"] = this.FindControl<TextBlock>("StatusText")?.Text ?? "",
+            ["status"] = this.FindControl<TextBlock>("RecordStatusText")?.Text ?? "",
             ["pipe"] = new JsonObject
             {
                 ["name"] = _pipe.FullName,
@@ -1422,7 +1375,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 : requestedPath;
             var directory = System.IO.Path.GetDirectoryName(path);
             if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
-            Visual target = settingsWindow && _settingsWindow is not null ? _settingsWindow : this;
+            Window target = settingsWindow && CurrentSettingsWindow is { } openSettings ? openSettings : this;
             int pixelWidth = Math.Max(1, (int)Math.Round(target.Bounds.Width));
             int pixelHeight = Math.Max(1, (int)Math.Round(target.Bounds.Height));
             using var bitmap = new RenderTargetBitmap(new PixelSize(pixelWidth, pixelHeight), new Vector(96, 96));

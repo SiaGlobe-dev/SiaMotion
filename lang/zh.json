@@ -115,6 +115,8 @@
     "settings.ipc_status_fmt": "● \\\\.\\pipe\\{0} · 监听中 · 命令：{1}",
     "settings.privacy": "显示敏感数据",
     "settings.privacy_hint": "默认关闭：本地路径和所选 MP3 会隐藏。开启后可临时显示。",
+    "settings.show_pointer": "录制时显示光标和点击",
+    "settings.show_pointer_hint": "在每一帧录制画面中绘制鼠标指针和点击圆环。纯展示画面请关闭。",
     "privacy.file_hidden": "路径已隐藏",
     "privacy.recording_hidden": "录制中 · 路径已隐藏",
     "privacy.saved_hidden": "已保存 · 路径已隐藏",

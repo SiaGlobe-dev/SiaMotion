@@ -15,6 +15,9 @@ internal sealed class RecordingService : IDisposable
     private readonly object _gate = new();
     private readonly ClientAreaCapture _capture;
     private readonly WindowEnumerator _windows;
+    private CursorOverlay? _overlay;
+    private bool _showPointer;
+    private int _cursorFrames;
 
     private System.Timers.Timer? _frameTimer;
     private System.Timers.Timer? _autoSaveTimer;
@@ -90,6 +93,42 @@ internal sealed class RecordingService : IDisposable
             {
                 return _snapshot;
             }
+        }
+    }
+
+    /// <summary>Идёт запись с включённым слоем указателя — можно подавать виртуальные события.</summary>
+    public bool VirtualPointerAvailable
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _recording && _overlay is not null;
+            }
+        }
+    }
+
+    public void VirtualPointerMove(double nx, double ny)
+    {
+        lock (_gate)
+        {
+            _overlay?.VirtualMove(nx, ny);
+        }
+    }
+
+    public void VirtualPointerButton(bool right, bool down)
+    {
+        lock (_gate)
+        {
+            _overlay?.VirtualButton(right, down);
+        }
+    }
+
+    public void VirtualPointerHide()
+    {
+        lock (_gate)
+        {
+            _overlay?.VirtualHide();
         }
     }
 
@@ -231,6 +270,8 @@ internal sealed class RecordingService : IDisposable
             _targetHeight = height;
             _frameDelay = TimeSpan.FromSeconds(1.0 / options.Fps);
             _frames = 0;
+            _cursorFrames = 0;
+            _showPointer = options.ShowPointer;
             _misses = 0;
             _captureMs = 0;
             _encodeMs = 0;
@@ -241,10 +282,14 @@ internal sealed class RecordingService : IDisposable
             _message = "запись начата";
             _processing = false;
             _recording = true;
+            _capture.ResetScreenFallback();
+            _overlay = options.ShowPointer ? new CursorOverlay(_handle) : null;
 
             if (!_capture.TryCapture(_handle, _targetWidth, _targetHeight, out var first, out var error) || first is null)
             {
                 _recording = false;
+                _overlay?.Dispose();
+                _overlay = null;
                 _writer?.Dispose();
                 _writer = null;
                 _rawSpool?.Dispose();
@@ -270,6 +315,7 @@ internal sealed class RecordingService : IDisposable
             // Кодирование WebP занимает время; если сдвигать метку после AddFrame,
             // следующая задержка окажется меньше реальной и анимация ускорится.
             var firstCapturedAt = DateTime.UtcNow;
+            if (_overlay is not null && _overlay.Render(_handle, first)) _cursorFrames++;
             if (_useRawSpool) _rawSpool!.AddFrame(first.Pixels, first.Stride, firstCapturedAt);
             else _writer!.AddFrame(first.Pixels, first.Stride, _frameDelay);
             _frames = 1;
@@ -308,7 +354,8 @@ internal sealed class RecordingService : IDisposable
         }
 
         Log.Write("запись: " + target.Title + " → " + outputPath + ", " + width + "×" + height + ", " + options.Fps + " FPS" +
-                  (options.AutoSaveSeconds > 0 ? ", автосохранение " + options.AutoSaveSeconds + " с" : ", без автосохранения"));
+                  (options.AutoSaveSeconds > 0 ? ", автосохранение " + options.AutoSaveSeconds + " с" : ", без автосохранения") +
+                  (options.ShowPointer ? ", курсор и клики: да" : ", курсор и клики: нет"));
         Raise(_snapshot);
     }
 
@@ -339,6 +386,8 @@ internal sealed class RecordingService : IDisposable
             _autoSaveTimer?.Stop();
             _autoSaveTimer?.Dispose();
             _autoSaveTimer = null;
+            _overlay?.Dispose();
+            _overlay = null;
 
             if (_elapsed == TimeSpan.Zero)
             {
@@ -432,6 +481,7 @@ internal sealed class RecordingService : IDisposable
         }
 
         Log.Write("запись остановлена: " + reason + ", кадров " + snapshot.Frames +
+                  (snapshot.Frames > 0 ? ", курсор: " + (_showPointer ? "включён, кадров с указателем " + _cursorFrames : "выключен") : string.Empty) +
                   (string.IsNullOrWhiteSpace(snapshot.OutputPath) ? string.Empty : ", файл " + snapshot.OutputPath) +
                   (string.IsNullOrWhiteSpace(snapshot.Error) ? string.Empty : ", ошибка " + snapshot.Error) +
                   (snapshot.IsProcessing ? ", идёт обработка" : string.Empty) +
@@ -774,6 +824,7 @@ internal sealed class RecordingService : IDisposable
                     // Метку двигаем до AddFrame: иначе медленное сжатие «съедает» время
                     // и при воспроизведении запись ускоряется.
                     _lastFrameAt = capturedAt;
+                    if (_overlay is not null && _overlay.Render(_handle, frame)) _cursorFrames++;
                     var encodeWatch = Stopwatch.StartNew();
                     _writer.AddFrame(frame.Pixels, frame.Stride, delay);
                     encodeWatch.Stop();
@@ -866,6 +917,7 @@ internal sealed class RecordingService : IDisposable
                     if (!_recording || _rawSpool is null) break;
                     _captureMs += interval;
                     _lastFrameAt = capturedAt;
+                    if (_overlay is not null && _overlay.Render(handle, frame)) _cursorFrames++;
                     _rawSpool.AddFrame(frame.Pixels, frame.Stride, capturedAt);
                     _frames++;
                     _misses = 0;

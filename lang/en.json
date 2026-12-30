@@ -115,6 +115,8 @@
     "settings.ipc_status_fmt": "● \\\\.\\pipe\\{0} · listening · commands: {1}",
     "settings.privacy": "Show sensitive data",
     "settings.privacy_hint": "Off by default: local paths and the selected MP3 are hidden. Turn on to show them temporarily.",
+    "settings.show_pointer": "Show cursor and clicks while recording",
+    "settings.show_pointer_hint": "Draws a mouse pointer and click ring into every recorded frame. Turn off for clean showcase captures.",
     "privacy.file_hidden": "path hidden",
     "privacy.recording_hidden": "recording · path hidden",
     "privacy.saved_hidden": "saved · path hidden",

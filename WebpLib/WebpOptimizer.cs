@@ -32,17 +32,30 @@ public static class WebpOptimizer
         }
 
         var bytes = File.ReadAllBytes(inputPath);
-        var source = WebpDecoder.DecodeAnimation(bytes);
-        if (source.Frames.Count == 0)
+        // Не DecodeAnimation: он материализует все кадры разом и на длинной Full HD-записи
+        // упирается в лимит 268 435 456 пикселей (≈122 кадра 1920×1140). Потоковый
+        // декодер отдаёт по одному готовому кадру и держит только рабочий холст.
+        var probe = new WebpAnimationDecoder(bytes);
+        var count = probe.FrameCount;
+        if (count == 0)
         {
             throw new InvalidOperationException("Во входном WebP нет кадров.");
         }
 
-        var count = source.Frames.Count;
+        var sourceWidth = probe.CanvasWidth;
+        var sourceHeight = probe.CanvasHeight;
+        var loopCount = probe.LoopCount;
+        var canvas = new byte[checked(sourceWidth * sourceHeight * 4)];
         var hashes = new ulong[count];
+        var durations = new int[count];
         for (var i = 0; i < count; i++)
         {
-            hashes[i] = Hash(source.Frames[i].Rgba);
+            if (!probe.TryDecodeNextFrame(canvas, out var frame))
+            {
+                throw new InvalidDataException("WebP: декодер не отдал кадр " + i + " из " + count + ".");
+            }
+            hashes[i] = Hash(canvas);
+            durations[i] = Math.Max(10, frame.DurationMs);
         }
 
         var first = 0;
@@ -69,22 +82,22 @@ public static class WebpOptimizer
         for (var i = 0; i < count; i++)
         {
             starts[i] = clock;
-            clock += Math.Max(10, source.Frames[i].DurationMs);
+            clock += durations[i];
         }
 
         var start = starts[first];
-        var end = starts[last] + Math.Max(10, source.Frames[last].DurationMs);
+        var end = starts[last] + durations[last];
         if (options.MaxSeconds > 0)
         {
             end = Math.Min(end, start + options.MaxSeconds * 1000L);
         }
 
-        var targetWidth = source.CanvasWidth;
-        var targetHeight = source.CanvasHeight;
+        var targetWidth = sourceWidth;
+        var targetHeight = sourceHeight;
         if (options.MaxWidth > 0 && options.MaxWidth < targetWidth)
         {
             targetWidth = options.MaxWidth;
-            targetHeight = Math.Max(1, (int)Math.Round(source.CanvasHeight * (targetWidth / (double)source.CanvasWidth)));
+            targetHeight = Math.Max(1, (int)Math.Round(sourceHeight * (targetWidth / (double)sourceWidth)));
         }
 
         var quality = Math.Clamp(options.Quality, 1, 100);
@@ -110,19 +123,25 @@ public static class WebpOptimizer
             Mode = WebpAnimationMode.Lossy,
             Quality = quality,
             LossyEffort = 4,
-            LoopCount = source.LoopCount,
+            LoopCount = loopCount,
         });
         var nextTime = (double)start;
+        var source = new WebpAnimationDecoder(bytes);
 
-        for (var i = first; i <= last; i++)
+        for (var i = 0; i <= last; i++)
         {
+            if (!source.TryDecodeNextFrame(canvas, out _))
+            {
+                throw new InvalidDataException("WebP: декодер не отдал кадр " + i + " при переупаковке.");
+            }
+            if (i < first) continue;
             var frameStart = starts[i];
             if (frameStart >= end)
             {
                 break;
             }
 
-            var duration = Math.Max(10, source.Frames[i].DurationMs);
+            var duration = durations[i];
             pending += duration;
             var isLast = i == last || frameStart + duration >= end;
             var due = frameStart + dueTolerance >= nextTime;
@@ -137,7 +156,7 @@ public static class WebpOptimizer
                 continue;
             }
 
-            using var original = ToBitmap(source.Frames[i].Rgba, source.CanvasWidth, source.CanvasHeight);
+            using var original = ToBitmap(canvas, sourceWidth, sourceHeight);
             using var frameBitmap = Resize(original, targetWidth, targetHeight);
             if (debug)
             {
@@ -162,7 +181,7 @@ public static class WebpOptimizer
             targetHeight,
             TimeSpan.FromMilliseconds(writtenMs),
             new FileInfo(outputPath).Length);
-        log?.Invoke($"WebP: {source.Frames.Count} → {written} кадров, {targetWidth}×{targetHeight}, качество {quality}, " +
+        log?.Invoke($"WebP: {count} → {written} кадров, {targetWidth}×{targetHeight}, качество {quality}, " +
                     $"{Math.Round(result.Duration.TotalSeconds, 1)} с, {Math.Round(result.Bytes / 1024.0 / 1024.0, 2)} МБ");
         return result;
     }

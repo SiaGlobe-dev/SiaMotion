@@ -165,9 +165,10 @@ internal sealed class ApiServer : IDisposable
                 var title = ReadTitle(body);
                 var autoConvert = ReadBoolOption(body, "autoConvertMp4", "autoConvert", "convertMp4", "auto_convert_mp4");
                 var audioPath = ReadStringOption(body, "audioPath", "audio", "mp3", "audio_path");
+                var showPointer = ReadBoolOption(body, "showPointer", "show_pointer", "cursorOverlay", "cursor");
                 var result = await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    _window.StartRecording(title, autoConvert, audioPath);
+                    _window.StartRecording(title, autoConvert, audioPath, showPointer);
                     return _window.ApiErrorText;
                 });
                 var state = await Dispatcher.UIThread.InvokeAsync(() => _window.ApiState());
@@ -180,6 +181,65 @@ internal sealed class ApiServer : IDisposable
                 await Dispatcher.UIThread.InvokeAsync(() => _window.StopRecording());
                 var state = await Dispatcher.UIThread.InvokeAsync(() => _window.ApiState());
                 await WriteJsonAsync(response, 200, state);
+                return;
+            }
+
+            if (method == "POST" && path == "/api/pointer")
+            {
+                var available = await Dispatcher.UIThread.InvokeAsync(() => _window.VirtualPointerAvailable);
+                if (!available)
+                {
+                    await WriteJsonAsync(response, 409, new { ok = false, error = "запись не идёт или слой указателя выключен (showPointer=false)" });
+                    return;
+                }
+                var body = await ReadBodyAsync(request);
+                try
+                {
+                    using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+                    var root = document.RootElement;
+                    var action = root.TryGetProperty("action", out var actionElement)
+                        ? (actionElement.GetString() ?? string.Empty).Trim().ToLowerInvariant()
+                        : "move";
+                    if (action is "move" or "pointer_move" or "pointer")
+                    {
+                        if (!root.TryGetProperty("nx", out var nxElement) || !root.TryGetProperty("ny", out var nyElement) ||
+                            !nxElement.TryGetDouble(out var nx) || !nyElement.TryGetDouble(out var ny))
+                        {
+                            await WriteJsonAsync(response, 400, new { ok = false, error = "нужны числовые nx и ny в долях клиентской области 0..1" });
+                            return;
+                        }
+                        await Dispatcher.UIThread.InvokeAsync(() => _window.VirtualPointerMove(nx, ny));
+                        await WriteJsonAsync(response, 200, new { ok = true, action = "move", nx, ny });
+                        return;
+                    }
+                    if (action is "down" or "up" or "button_down" or "button_up" or "press" or "release")
+                    {
+                        var button = root.TryGetProperty("button", out var buttonElement)
+                            ? (buttonElement.GetString() ?? "left").Trim().ToLowerInvariant()
+                            : "left";
+                        if (button is not ("left" or "right"))
+                        {
+                            await WriteJsonAsync(response, 400, new { ok = false, error = "button: left или right" });
+                            return;
+                        }
+                        var down = action is "down" or "button_down" or "press";
+                        var right = button == "right";
+                        await Dispatcher.UIThread.InvokeAsync(() => _window.VirtualPointerButton(right, down));
+                        await WriteJsonAsync(response, 200, new { ok = true, action, button });
+                        return;
+                    }
+                    if (action == "hide")
+                    {
+                        await Dispatcher.UIThread.InvokeAsync(() => _window.VirtualPointerHide());
+                        await WriteJsonAsync(response, 200, new { ok = true, action = "hide" });
+                        return;
+                    }
+                    await WriteJsonAsync(response, 400, new { ok = false, error = "action: move, down, up или hide" });
+                }
+                catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
+                {
+                    await WriteJsonAsync(response, 400, new { ok = false, error = exception.Message });
+                }
                 return;
             }
 

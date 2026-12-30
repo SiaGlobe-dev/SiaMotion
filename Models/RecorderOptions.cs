@@ -15,4 +15,5 @@ public sealed record RecorderOptions(
     bool NoUpscale = false,
     bool AutoConvertMp4 = false,
     string? AudioPath = null,
-    bool RawSpool = false);
+    bool RawSpool = false,
+    bool ShowPointer = true);

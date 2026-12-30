@@ -90,6 +90,17 @@ public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
         }
     }
 
+    /// <summary>Прикладная опция записи: встраивать в кадры указатель мыши и кольца нажатий.</summary>
+    private bool ShowPointerOption
+    {
+        get
+        {
+            JsonNode? node = _runtime.GetOptionValue("showPointer");
+            if (node is JsonValue value && value.TryGetValue<bool>(out bool shown)) return shown;
+            return true;
+        }
+    }
+
     /// <summary>Фактическое состояние окна: обычная приватность или принудительное скрытие для витринного кадра.</summary>
     private bool HideSensitive => _privateShowcase || !ShowSensitiveOption;
     public bool ShowSensitive => ShowSensitiveOption;
@@ -669,7 +680,7 @@ public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
     /// autoConvertMp4 и audioPath — необязательные переопределения для команд ИИ;
     /// они сразу отражаются в тех же полях, что и ручные переключатели окна.
     /// </summary>
-    public void StartRecording(string? title = null, bool? autoConvertMp4 = null, string? audioPath = null)
+    public void StartRecording(string? title = null, bool? autoConvertMp4 = null, string? audioPath = null, bool? showPointer = null)
     {
         if (_recorder.IsProcessing)
         {
@@ -720,6 +731,7 @@ public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
             Directory.CreateDirectory(OutputFolderFull);
             var preset = _selectedPreset.Spec;
             var wantMp4 = _autoConvertMp4;
+            var pointerNow = showPointer ?? ShowPointerOption;
             var optimize = preset.Id is not ("custom" or "full") || wantMp4;
             var optimizeOptions = optimize
                 ? new WebpOptimizeOptions(preset.Width, _fps, preset.MaxSeconds, preset.TrimIdle, preset.Quality)
@@ -736,7 +748,8 @@ public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
                 preset.NoUpscale,
                 wantMp4,
                 string.IsNullOrWhiteSpace(_audioPath) ? null : _audioPath,
-                preset.Id == "smooth30");
+                preset.Id == "smooth30",
+                pointerNow);
             var output = AppConfig.NewRecordingPath(OutputFolderFull);
             _recorder.Start(target, options, output);
             _error = string.Empty;
@@ -769,6 +782,14 @@ public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
             UpdateRecordUi();
         }
     }
+
+    public void VirtualPointerMove(double nx, double ny) => _recorder.VirtualPointerMove(nx, ny);
+
+    public bool VirtualPointerAvailable => _recorder.VirtualPointerAvailable;
+
+    public void VirtualPointerButton(bool right, bool down) => _recorder.VirtualPointerButton(right, down);
+
+    public void VirtualPointerHide() => _recorder.VirtualPointerHide();
 
     /// <summary>
     /// Ручная конвертация выбранного .webp в .mp4 (кнопка окна, HTTP API, pipe, CLI).
@@ -1017,6 +1038,7 @@ public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
             window = _selectedWindow?.Title ?? string.Empty,
             recording = _recorder.IsRecording,
             processing = _recorder.IsProcessing,
+            virtualPointerAvailable = _recorder.VirtualPointerAvailable,
             frames = snapshot.Frames,
             elapsedSeconds = (int)snapshot.Elapsed.TotalSeconds,
             lastFile = HideSensitive ? string.Empty : _lastSavedPath,
@@ -1028,6 +1050,7 @@ public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
             preset = _selectedPreset.Id,
             theme = _runtime.State.ThemeId,
             showSensitive = ShowSensitiveOption,
+            showPointer = ShowPointerOption,
             privacyHidden = HideSensitive,
             language = Localizer.Instance.Language,
             autoConvertMp4 = _autoConvertMp4,
@@ -1213,7 +1236,8 @@ public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
                 StartRecording(
                     Arg(request, "window", "windowTitle", "title"),
                     OptionalBool(request, "autoConvertMp4", "convertMp4", "autoConvert", "auto_convert_mp4"),
-                    OptionalString(request, "audioPath", "audio", "mp3", "audio_path"));
+                    OptionalString(request, "audioPath", "audio", "mp3", "audio_path"),
+                    OptionalBool(request, "showPointer", "show_pointer", "cursorOverlay", "cursor"));
                 return BuildPipeState();
             }
 

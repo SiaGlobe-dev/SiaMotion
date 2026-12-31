@@ -661,18 +661,7 @@ public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
     /// <summary>Штатный вход обновления из шапки SiaShellWindow (команда updates.check манифеста).</summary>
     public string? CheckUpdatesFromHeader()
     {
-        var updater = System.IO.Path.Combine(AppContext.BaseDirectory, "SiaUpdater.exe");
-        if (!File.Exists(updater)) return Loc["settings.update_started"];
-        try
-        {
-            Process.Start(new ProcessStartInfo(updater) { UseShellExecute = true });
-            return null;
-        }
-        catch (Exception exception)
-        {
-            Log.Error("запуск SiaUpdater", exception);
-            return Loc["settings.update_started"];
-        }
+        return OpenSetup() ? Loc["settings.update_started"] : Loc["settings.update_missing"];
     }
 
     /// <summary>
@@ -984,20 +973,31 @@ public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
 
     private void OnUpdateClick(object? sender, RoutedEventArgs e)
     {
-        var updater = System.IO.Path.Combine(AppContext.BaseDirectory, "SiaUpdater.exe");
-        if (File.Exists(updater))
+        bool started = OpenSetup();
+        if (this.FindControl<TextBlock>("RecordStatusText") is { } status)
+            status.Text = Loc[started ? "settings.update_started" : "settings.update_missing"];
+    }
+
+    private static bool OpenSetup()
+    {
+        try
         {
-            try
+            var appDir = AppContext.BaseDirectory.TrimEnd(System.IO.Path.DirectorySeparatorChar);
+            var installDir = Directory.GetParent(appDir)?.FullName ?? appDir;
+            var setup = System.IO.Path.Combine(installDir, "SiaSetup-Utils-User.exe");
+            if (!File.Exists(setup)) return false;
+            Process.Start(new ProcessStartInfo(setup)
             {
-                Process.Start(new ProcessStartInfo(updater) { UseShellExecute = true });
-                return;
-            }
-            catch (Exception exception)
-            {
-                Log.Error("запуск SiaUpdater", exception);
-            }
+                WorkingDirectory = installDir,
+                UseShellExecute = true
+            });
+            return true;
         }
-        if (this.FindControl<TextBlock>("RecordStatusText") is { } status) status.Text = Loc["settings.update_started"];
+        catch (Exception exception)
+        {
+            Log.Error("открытие SiaSetup", exception);
+            return false;
+        }
     }
 
     private void OnSettingsClick(object? sender, RoutedEventArgs e) => ShowSettings();

@@ -121,5 +121,7 @@
       "preview": "preview-kiber-7.webp",
       "screen": "screen-kiber-7.webp"
     }
-  ]
+  ],
+  "repo": "https://github.com/SiaGlobe-dev/SiaMotion",
+  "releases_url": "https://github.com/SiaGlobe-dev/SiaMotion/releases"
 }

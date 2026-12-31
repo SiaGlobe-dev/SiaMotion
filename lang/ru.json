@@ -133,8 +133,9 @@
     "settings.about_purpose": "SiaMotion — запись клиентской области окна в анимированный WebP.",
     "settings.update_title": "Обновление",
     "settings.check_update": "Проверить обновление",
-    "settings.update_note": "Обновлением управляет штатный SiaUpdater.",
-    "settings.update_started": "Проверка обновления: откройте штатный SiaUpdater.",
+    "settings.update_note": "Кнопка открывает SiaSetup-Utils-User.exe из папки комплекта.",
+    "settings.update_started": "Открыт SiaSetup. Отметьте нужные обновления в его окне.",
+    "settings.update_missing": "SiaSetup-Utils-User.exe не найден в папке комплекта.",
     "settings.px_fmt": "{0} px",
     "settings.percent_fmt": "{0}%",
 

@@ -133,8 +133,9 @@
     "settings.about_purpose": "SiaMotion — 将窗口客户区录制为动画 WebP。",
     "settings.update_title": "更新",
     "settings.check_update": "检查更新",
-    "settings.update_note": "更新由内置的 SiaUpdater 管理。",
-    "settings.update_started": "检查更新：请打开内置的 SiaUpdater。",
+    "settings.update_note": "此按钮打开套件文件夹中的 SiaSetup-Utils-User.exe。",
+    "settings.update_started": "已打开 SiaSetup。请在它的窗口中选择要更新的项目。",
+    "settings.update_missing": "套件文件夹中缺少 SiaSetup-Utils-User.exe。",
     "settings.px_fmt": "{0} px",
     "settings.percent_fmt": "{0}%",
 

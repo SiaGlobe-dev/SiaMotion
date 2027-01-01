@@ -661,7 +661,10 @@ public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
     /// <summary>Штатный вход обновления из шапки SiaShellWindow (команда updates.check манифеста).</summary>
     public string? CheckUpdatesFromHeader()
     {
-        return OpenSetup() ? Loc["settings.update_started"] : Loc["settings.update_missing"];
+        var launch = OpenSetup();
+        if (launch.Started) return Loc["settings.update_started"];
+        _ = SiaGlobe.UI.Kit.Windows.SiaUpdateNoticeWindow.ShowAsync(this, _runtime, launch);
+        return SiaGlobe.UI.Kit.Windows.SiaUpdateNoticeWindow.Message(_runtime, launch);
     }
 
     /// <summary>
@@ -973,32 +976,14 @@ public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
 
     private void OnUpdateClick(object? sender, RoutedEventArgs e)
     {
-        bool started = OpenSetup();
+        SiaGlobe.UI.Kit.Updates.SiaSetupLaunchResult launch = OpenSetup();
         if (this.FindControl<TextBlock>("RecordStatusText") is { } status)
-            status.Text = Loc[started ? "settings.update_started" : "settings.update_missing"];
+            status.Text = launch.Started ? Loc["settings.update_started"] : SiaGlobe.UI.Kit.Windows.SiaUpdateNoticeWindow.Message(_runtime, launch);
+        if (!launch.Started) _ = SiaGlobe.UI.Kit.Windows.SiaUpdateNoticeWindow.ShowAsync(this, _runtime, launch);
     }
 
-    private static bool OpenSetup()
-    {
-        try
-        {
-            var appDir = AppContext.BaseDirectory.TrimEnd(System.IO.Path.DirectorySeparatorChar);
-            var installDir = Directory.GetParent(appDir)?.FullName ?? appDir;
-            var setup = System.IO.Path.Combine(installDir, "SiaSetup-Utils-User.exe");
-            if (!File.Exists(setup)) return false;
-            Process.Start(new ProcessStartInfo(setup)
-            {
-                WorkingDirectory = installDir,
-                UseShellExecute = true
-            });
-            return true;
-        }
-        catch (Exception exception)
-        {
-            Log.Error("открытие SiaSetup", exception);
-            return false;
-        }
-    }
+    private static SiaGlobe.UI.Kit.Updates.SiaSetupLaunchResult OpenSetup()
+        => SiaGlobe.UI.Kit.Updates.SiaSetupLauncher.TryLaunch(AppContext.BaseDirectory, "SiaSetup-User-Utilities.exe");
 
     private void OnSettingsClick(object? sender, RoutedEventArgs e) => ShowSettings();
 

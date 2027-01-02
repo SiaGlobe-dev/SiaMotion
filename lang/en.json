@@ -133,9 +133,9 @@
     "settings.about_purpose": "SiaMotion — records a window client area to animated WebP.",
     "settings.update_title": "Updates",
     "settings.check_update": "Check for updates",
-    "settings.update_note": "The button opens SiaSetup-Utils-User.exe from the bundle folder.",
+    "settings.update_note": "The button opens SiaSetup.exe from the bundle folder.",
     "settings.update_started": "SiaSetup is open. Select the updates you need in its window.",
-    "settings.update_missing": "SiaSetup-Utils-User.exe is missing from the bundle folder.",
+    "settings.update_missing": "SiaSetup.exe is missing from the bundle folder.",
     "settings.px_fmt": "{0} px",
     "settings.percent_fmt": "{0}%",
 

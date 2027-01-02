@@ -983,7 +983,7 @@ public partial class MainWindow : SiaShellWindow, INotifyPropertyChanged
     }
 
     private static SiaGlobe.UI.Kit.Updates.SiaSetupLaunchResult OpenSetup()
-        => SiaGlobe.UI.Kit.Updates.SiaSetupLauncher.TryLaunch(AppContext.BaseDirectory, "SiaSetup-User-Utilities.exe");
+        => SiaGlobe.UI.Kit.Updates.SiaSetupLauncher.TryLaunch(AppContext.BaseDirectory, "SiaSetup.exe");
 
     private void OnSettingsClick(object? sender, RoutedEventArgs e) => ShowSettings();
 
